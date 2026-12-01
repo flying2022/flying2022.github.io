@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -149,12 +148,12 @@
             return null;
         }
 
-        // 2. 安全 Base64 解码 (支持 URL 编码及 URL-Safe 变体)
+        // 2. 安全 Base64 解码 (支持 URL 编码、空格还原及 URL-Safe 变体)
         function safeBase64Decode(str) {
             if (!str) return "";
             try {
                 var decodedQuery = decodeURIComponent(str);
-                var base64 = decodedQuery.replace(/-/g, '+').replace(/_/g, '/');
+                var base64 = decodedQuery.replace(/ /g, '+').replace(/-/g, '+').replace(/_/g, '/');
                 while (base64.length % 4) {
                     base64 += '=';
                 }
@@ -166,6 +165,49 @@
                     return "";
                 }
             }
+        }
+
+        // 3. 检测 iOS 设备（兼容 iPhone / iPad / iPadOS 桌面模式）
+        function isIOSDevice() {
+            var ua = navigator.userAgent || "";
+            return /iPhone|iPad|iPod/i.test(ua) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        }
+
+        // 4. 按平台自动适配 mqqapi:// 的 path 编码层数：Android 1 层，iOS 默认 3 层（支持 ?ios_layer=2 调试）
+        function adaptSchemeForPlatform(scheme) {
+            if (!scheme || scheme.indexOf("mqqapi://") !== 0) return scheme;
+            var match = scheme.match(/([?&]path=)([^&]*)/);
+            if (!match) return scheme;
+
+            var prefix = match[1];
+            var rawPathVal = match[2];
+
+            // 先还原到未编码的原始 /pages/order?...（decodeURIComponent 不会把 '+' 转为空格）
+            var plainPath = rawPathVal;
+            for (var i = 0; i < 4; i++) {
+                if (plainPath.indexOf("/pages/") === 0 || plainPath.indexOf("%") === -1) break;
+                try {
+                    var next = decodeURIComponent(plainPath);
+                    if (next === plainPath) break;
+                    plainPath = next;
+                } catch (e) {
+                    break;
+                }
+            }
+
+            var targetLayers = 1;
+            if (isIOSDevice()) {
+                var customLayer = parseInt(getQuery("ios_layer"), 10);
+                targetLayers = (customLayer >= 1 && customLayer <= 3) ? customLayer : 3;
+            }
+
+            var encodedPath = plainPath;
+            for (var j = 0; j < targetLayers; j++) {
+                encodedPath = encodeURIComponent(encodedPath);
+            }
+
+            return scheme.replace(prefix + rawPathVal, prefix + encodedPath);
         }
 
         var encodedUrl = getQuery("url");
@@ -184,7 +226,7 @@
             return;
         }
 
-        var targetScheme = safeBase64Decode(encodedUrl);
+        var targetScheme = adaptSchemeForPlatform(safeBase64Decode(encodedUrl));
 
         if (!targetScheme || targetScheme.indexOf("mqqapi://") !== 0) {
             spinner.style.display = "none";
